@@ -1,0 +1,1 @@
+timestamp_s,roll_deg,pitch_deg,heading_true_deg,xplane_local_x_m,xplane_local_y_m,xplane_local_z_m,runway_x_m,runway_y_m,runway_z_m,position_truth_valid,height_above_runway_m,slant_range_m,cross_track_m,distance_to_threshold_m

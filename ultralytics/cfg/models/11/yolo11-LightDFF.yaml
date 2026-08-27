@@ -1,0 +1,155 @@
+# ================================================================
+#  yolo11n-LightDFF-pose.yaml
+#  Baseline : yolo11n-pose   (scale n, width_mul=0.25)
+#  Neck     : LightDFF at FPN top-down (2 nodes)
+#             Standard Concat at PAN bottom-up (2 nodes)
+#  Head     : standard Pose (no AGPose yet)
+#  Task     : pose | nc=1 | 8 keypoints
+# ================================================================
+#
+#  PAPER-VERIFIED ARCHITECTURE NOTES
+#  -----------------------------------
+#  From GMD-YOLO (Journal of Naval University of Engineering,
+#  Vol.38 No.1, Feb.2026), Section 1.2 and Figure 1:
+#
+#  LightDFF placement:
+#    "替换原网络中浅层中的特征拼接模块"
+#    = replaces Concat in the SHALLOW (high-resolution) layers
+#    = FPN top-down path only (P4 and P3 levels)
+#
+#  LightDFF internal design (from Fig 5 + Section 1.2 text):
+#    Step 1: 1×1 CBS aligns each input to c = min(c1,c2) channels
+#    Step 2: Channel attention on f1 (SE-style, two 1×1 convs, ReLU)
+#    Step 3: Spatial attention on f1 (avg+max pool, 7×7 conv, Sigmoid)
+#    Step 4: Concat(f1_attended, f2_aligned) -> 1×1 CBS recon -> out
+#
+#  CHANNEL VALUES AT SCALE-n (width_mul = 0.25)
+#  ----------------------------------------------
+#  Backbone:
+#    layer  4 : P3 ->  128 ch
+#    layer  6 : P4 ->  128 ch
+#    layer 10 : P5 ->  256 ch   (C2PSA output)
+#
+#  Head:
+#    layer 11 : Upsample(10)         ->  256 ch @n
+#    layer 12 : LightDFF([11,6])     ->  128 ch @n  (out=512 base)
+#    layer 13 : C3k2(12)             ->  128 ch @n
+#    layer 14 : Upsample(13)         ->  128 ch @n
+#    layer 15 : LightDFF([14,4])     ->   64 ch @n  (out=256 base)
+#    layer 16 : C3k2(15)             ->   64 ch @n  <- P3 detect
+#    layer 17 : Conv(16, stride=2)   ->   64 ch @n
+#    layer 18 : Concat([17,13])      ->  192 ch @n  (64+128)
+#    layer 19 : C3k2(18)             ->  128 ch @n  <- P4 detect
+#    layer 20 : Conv(19, stride=2)   ->  128 ch @n
+#    layer 21 : Concat([20,10])      ->  384 ch @n  (128+256)
+#    layer 22 : C3k2(21)             ->  256 ch @n  <- P5 detect
+#    layer 23 : Pose([16,19,22])     ->  output
+#
+#  PARAMETER DELTA vs baseline:
+#    LightDFF-A (c1=256, c2=128, out=128): ~93k params
+#    LightDFF-B (c1=128, c2=128, out= 64): ~48k params
+#    Total delta: ~141k params = ~0.56 MB ≈ paper's +0.51 MB ✓
+#
+#  INTEGRATION CHECKLIST
+#  ----------------------
+#  1. Place LightDFF.py in:  ultralytics/nn/modules/LightDFF.py
+#
+#  2. ultralytics/nn/modules/__init__.py — add:
+#       from .LightDFF import LightDFF
+#
+#  3. ultralytics/nn/tasks.py — add in parse_model() BEFORE
+#     the generic `m_ = m(*args)` call:
+#
+#       elif m is LightDFF:
+#           c1_real = ch[f[0]]
+#           c2_real = ch[f[1]]
+#           args = [c1_real, c2_real] + args
+#           m_ = m(*args)
+#           c2 = m_.out_channels
+#
+#     Also add LightDFF to the import at the top of tasks.py.
+# ================================================================
+
+task:      pose
+nc:        1
+kpt_shape: [8, 3]      # 8 keypoints × (x, y, visibility)
+
+scales:
+  n: [0.50, 0.25, 1024]   # [depth_mul, width_mul, max_channels]
+
+# ================================================================
+#  BACKBONE  —  standard yolo11n, unchanged
+# ================================================================
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv,  [64,   3, 2]]         # 0   stem         16ch @n
+  - [-1, 1, Conv,  [128,  3, 2]]         # 1   P2/4         32ch @n
+  - [-1, 2, C3k2,  [256,  False, 0.25]]  # 2               64ch @n
+  - [-1, 1, Conv,  [256,  3, 2]]         # 3   P3 down      64ch @n
+  - [-1, 2, C3k2,  [512,  False, 0.25]]  # 4   P3/8        128ch @n  <-
+  - [-1, 1, Conv,  [512,  3, 2]]         # 5   P4 down     128ch @n
+  - [-1, 2, C3k2,  [512,  True]]         # 6   P4/16       128ch @n  <-
+  - [-1, 1, Conv,  [1024, 3, 2]]         # 7   P5 down     256ch @n
+  - [-1, 2, C3k2,  [1024, True]]         # 8               256ch @n
+  - [-1, 1, SPPF,  [1024, 5]]            # 9   SPPF        256ch @n
+  - [-1, 2, C2PSA, [1024]]               # 10  C2PSA       256ch @n  <-
+
+# ================================================================
+#  HEAD — FPN (top-down) + PAN (bottom-up)
+#
+#  LightDFF YAML arg: [out]
+#    'out' is the BASE channel value (before ×width_mul).
+#    parse_model scales it: 512×0.25=128, 256×0.25=64.
+#    parse_model also injects [c1_real, c2_real] via the patch.
+# ================================================================
+head:
+
+  # ── FPN top-down: LightDFF replaces Concat ───────────────────
+
+  # 11  Upsample P5 (256ch) to P4 spatial resolution (40×40 @640 input)
+  - [-1,       1, nn.Upsample, [None, 2, 'nearest']]   # 11  256ch @n
+
+  # 12  LightDFF fuses:
+  #       f1 = layer 11 (up-P5, 256ch @n)  ← gets attention
+  #       f2 = layer 6  (P4 backbone, 128ch @n)  ← aligned only
+  #     output: 128ch @n  (BASE out=512, scaled ×0.25=128)
+  - [[11, 6],  1, LightDFF,    [512]]                  # 12  128ch @n
+
+  # 13  Refine fused P4 features
+  - [-1,       2, C3k2,        [512, False]]            # 13  128ch @n
+
+  # 14  Upsample P4 (128ch) to P3 spatial resolution (80×80 @640 input)
+  - [-1,       1, nn.Upsample, [None, 2, 'nearest']]   # 14  128ch @n
+
+  # 15  LightDFF fuses:
+  #       f1 = layer 14 (up-P4, 128ch @n)  ← gets attention
+  #       f2 = layer 4  (P3 backbone, 128ch @n)  ← aligned only
+  #     output: 64ch @n  (BASE out=256, scaled ×0.25=64)
+  - [[14, 4],  1, LightDFF,    [256]]                  # 15   64ch @n
+
+  # 16  Refine fused P3 features  ← DETECT P3/8 (small objects)
+  - [-1,       2, C3k2,        [256, False]]            # 16   64ch @n
+
+  # ── PAN bottom-up: standard Concat (unchanged from baseline) ─
+
+  # 17  Downsample P3 (64ch) to P4 resolution
+  - [-1,       1, Conv,        [256, 3, 2]]             # 17   64ch @n
+
+  # 18  Concat: down-P3 (64ch) + P4-refined (128ch) = 192ch @n
+  - [[17, 13], 1, Concat,      [1]]                    # 18  192ch @n
+
+  # 19  Refine  ← DETECT P4/16 (medium objects)
+  - [-1,       2, C3k2,        [512, False]]            # 19  128ch @n
+
+  # 20  Downsample P4 (128ch) to P5 resolution
+  - [-1,       1, Conv,        [512, 3, 2]]             # 20  128ch @n
+
+  # 21  Concat: down-P4 (128ch) + P5-top (256ch) = 384ch @n
+  - [[20, 10], 1, Concat,      [1]]                    # 21  384ch @n
+
+  # 22  Refine  ← DETECT P5/32 (large objects)
+  - [-1,       2, C3k2,        [1024, True]]            # 22  256ch @n
+
+  # ── Pose detection head ───────────────────────────────────────
+  # Inputs: P3 (layer 16, 64ch), P4 (layer 19, 128ch), P5 (layer 22, 256ch)
+  - [[16, 19, 22], 1, Pose, [1, [8, 3]]]               # 23  Pose head
