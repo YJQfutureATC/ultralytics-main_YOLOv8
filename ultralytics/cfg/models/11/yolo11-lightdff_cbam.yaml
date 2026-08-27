@@ -1,0 +1,108 @@
+# ================================================================
+#  yolo11n-LightDFF-AGPose-CBAM.yaml
+#  Baseline  : yolo11n-pose   (scale n, width_mul=0.25)
+#  Neck      : LightDFF at FPN top-down (2 nodes)
+#              CBAM at P3 output only (1 new layer, 678 params)
+#              Standard Concat at PAN bottom-up (2 nodes)
+#  Head      : AGPose — still 3-scale [P3, P4, P5], unchanged
+#  Task      : pose | nc=1 | 8 keypoints
+# ================================================================
+#
+#  WHY CBAM AT P3 (not P4 or P5, not as P2 head)
+#  ------------------------------------------------
+#  P3 (stride-8, 80×80 @640px) is the scale at which distant
+#  aircraft (1 km, ~20px) appear. A 20px aircraft maps to 2–3
+#  P3 cells among 6400 total — the background-to-object ratio
+#  is ~2000:1. CBAM's spatial gate suppresses the 6397 background
+#  cells and amplifies the 2–3 aircraft cells. The channel gate
+#  amplifies high-frequency edge-response channels (wingtips,
+#  nacelle silhouettes against sky) and suppresses sky-texture
+#  channels. Both effects sharpen the DFL box regression signal
+#  at P3 → tighter predicted boxes → higher mAP50-95.
+#
+#  Adding P4/P5 CBAM would not help (aircraft at those scales are
+#  already large enough for reliable localization) and would add
+#  parameters unnecessarily.
+#
+#  No P2 detection head: keypoint regression cost stays constant.
+#
+#  CHANGES vs yolo11n-LightDFF-AGPose.yaml
+#  ----------------------------------------
+#  Layer 17:  CBAM(64ch) inserted after C3k2(P3)  ← NEW, 678 params
+#  Layers 17–22 → renumbered 18–23
+#  AGPose inputs [16,19,22] → [17,20,23]          ← updated
+#
+#  Channel flow (unchanged except layer numbering):
+#    layer 16 : C3k2  →  64ch  (P3 raw features)
+#    layer 17 : CBAM  →  64ch  ← NEW (P3 attention-gated)
+#    layer 18 : Conv(stride=2) →  64ch
+#    layer 19 : Concat([18,13]) → 192ch
+#    layer 20 : C3k2  → 128ch  ← P4 detect
+#    layer 21 : Conv(stride=2) → 128ch
+#    layer 22 : Concat([21,10]) → 384ch
+#    layer 23 : C3k2  → 256ch  ← P5 detect
+#    layer 24 : AGPose([17,20,23]) → output
+#
+#  Parameter delta: +678 params = +0.003 MB (truly negligible)
+# ================================================================
+
+task:      pose
+nc:        1
+kpt_shape: [8, 3]
+
+scales:
+  n: [0.50, 0.25, 1024]
+
+# ================================================================
+#  BACKBONE  —  standard yolo11n, unchanged
+# ================================================================
+backbone:
+  - [-1, 1, Conv,  [64,   3, 2]]         # 0   16ch @n
+  - [-1, 1, Conv,  [128,  3, 2]]         # 1   32ch @n
+  - [-1, 2, C3k2,  [256,  False, 0.25]]  # 2   64ch @n
+  - [-1, 1, Conv,  [256,  3, 2]]         # 3   64ch @n
+  - [-1, 2, C3k2,  [512,  False, 0.25]]  # 4  128ch @n  ← P3 source
+  - [-1, 1, Conv,  [512,  3, 2]]         # 5  128ch @n
+  - [-1, 2, C3k2,  [512,  True]]         # 6  128ch @n  ← P4 source
+  - [-1, 1, Conv,  [1024, 3, 2]]         # 7  256ch @n
+  - [-1, 2, C3k2,  [1024, True]]         # 8  256ch @n
+  - [-1, 1, SPPF,  [1024, 5]]            # 9  256ch @n
+  - [-1, 2, C2PSA, [1024]]               # 10 256ch @n  ← P5 source
+
+# ================================================================
+#  HEAD — FPN top-down + CBAM@P3 + PAN bottom-up
+# ================================================================
+head:
+
+  # ── FPN top-down: LightDFF at P4 and P3 ──────────────────────
+
+  - [-1,       1, nn.Upsample, [None, 2, 'nearest']]   # 11  256ch
+  - [[11, 6],  1, LightDFF,    [512]]                  # 12  128ch
+  - [-1,       2, C3k2,        [512, False]]            # 13  128ch
+
+  - [-1,       1, nn.Upsample, [None, 2, 'nearest']]   # 14  128ch
+  - [[14, 4],  1, LightDFF,    [256]]                  # 15   64ch
+  - [-1,       2, C3k2,        [256, False]]            # 16   64ch  P3 raw
+
+  # ── CBAM: attention gate on P3 features only ─────────────────
+  # Applied after C3k2 fuses LightDFF multi-scale features.
+  # Channel gate:  amplifies edge-sensitive channels (wingtip contrast)
+  # Spatial gate:  suppresses 6397 sky-background cells, sharpens 2-3 aircraft cells
+  # Shape: (B, 64, 80, 80) → (B, 64, 80, 80)  — fully transparent
+  - [-1,       1, CBAM,        []]                      # 17   64ch  P3 attentioned
+
+  # ── PAN bottom-up: standard Concat ───────────────────────────
+  # PAN upsampling path also uses CBAM-gated P3 (layer 17)
+  # → P4 and P5 detection features also benefit from cleaner P3 signal
+
+  - [-1,       1, Conv,        [256, 3, 2]]             # 18   64ch
+  - [[18, 13], 1, Concat,      [1]]                    # 19  192ch  (64+128)
+  - [-1,       2, C3k2,        [512, False]]            # 20  128ch  ← P4 detect
+
+  - [-1,       1, Conv,        [512, 3, 2]]             # 21  128ch
+  - [[21, 10], 1, Concat,      [1]]                    # 22  384ch  (128+256)
+  - [-1,       2, C3k2,        [1024, True]]            # 23  256ch  ← P5 detect
+
+  # ── AGPose detection head: 3 scales, unchanged ───────────────
+  # Inputs: P3-attentioned (17, 64ch), P4 (20, 128ch), P5 (23, 256ch)
+  - [[17, 20, 23], 1, Pose,  [1, [8, 3]]]             # 24

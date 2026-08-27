@@ -1,0 +1,36 @@
+{
+  "angle_metrics": {
+    "roll": {
+      "count": 773,
+      "mae": 0.18679469375612948,
+      "rmse": 0.24733784858204763,
+      "p95_absolute": 0.5100336276702757,
+      "maximum_absolute": 1.1900971071646764
+    },
+    "pitch": {
+      "count": 773,
+      "mae": 2.0657999357016,
+      "rmse": 2.339953306427167,
+      "p95_absolute": 3.9044313766792627,
+      "maximum_absolute": 5.357423521271158
+    },
+    "yaw": {
+      "count": 773,
+      "mae": 0.7088882072000574,
+      "rmse": 0.8705962872848808,
+      "p95_absolute": 1.6372217361362114,
+      "maximum_absolute": 2.8291214273372134
+    }
+  },
+  "position_metrics": {},
+  "distance_bins": {},
+  "measured_fraction": 0.9420989143546441,
+  "valid_fraction": 0.9493365500603136,
+  "acceptance": {
+    "attitude_rmse_and_p95": false,
+    "cross_track_mae": null,
+    "height_mae": null,
+    "slant_range_relative_mae": null,
+    "all_available_metrics": null
+  }
+}

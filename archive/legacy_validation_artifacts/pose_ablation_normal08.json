@@ -1,0 +1,42 @@
+[
+  {
+    "variant": "legacy_dual_ransac_iterative",
+    "measured_fraction": 0.9432709716354858,
+    "valid_fraction": 0.9432709716354858,
+    "median_pnp_ms": 0.32850028946995735,
+    "p95_pnp_ms": 0.804900005459781,
+    "evaluation": null
+  },
+  {
+    "variant": "direct_sqpnp",
+    "measured_fraction": 0.9432709716354858,
+    "valid_fraction": 0.9432709716354858,
+    "median_pnp_ms": 0.16149971634149551,
+    "p95_pnp_ms": 0.22563980892300603,
+    "evaluation": null
+  },
+  {
+    "variant": "ransac_sqpnp",
+    "measured_fraction": 0.9432709716354858,
+    "valid_fraction": 0.9432709716354858,
+    "median_pnp_ms": 0.22190017625689507,
+    "p95_pnp_ms": 0.5547000095248222,
+    "evaluation": null
+  },
+  {
+    "variant": "ransac_sqpnp_refine",
+    "measured_fraction": 0.9432709716354858,
+    "valid_fraction": 0.9432709716354858,
+    "median_pnp_ms": 0.33660000190138817,
+    "p95_pnp_ms": 0.8143600076436996,
+    "evaluation": null
+  },
+  {
+    "variant": "production_filter_hold",
+    "measured_fraction": 0.9432709716354858,
+    "valid_fraction": 0.9511164755582378,
+    "median_pnp_ms": 0.3293999470770359,
+    "p95_pnp_ms": 0.8624397218227376,
+    "evaluation": null
+  }
+]

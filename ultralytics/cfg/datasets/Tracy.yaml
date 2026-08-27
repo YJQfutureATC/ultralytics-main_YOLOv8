@@ -1,0 +1,25 @@
+#path: F:\copy_lenovo\XplaneDatasets\keypoint_net_datasets\enhancement_mixup_data
+#train: F:\copy_lenovo\XplaneDatasets\keypoint_net_datasets\enhancement_mixup_data\train\images
+#val: F:\copy_lenovo\XplaneDatasets\keypoint_net_datasets\enhancement_mixup_data\val\images
+
+path: F:\copy_lenovo\XplaneDatasets\keypoint_net_datasets\special_dataset_yolov8
+train: F:\copy_lenovo\XplaneDatasets\keypoint_net_datasets\special_dataset_yolov8\train\images
+val: F:\copy_lenovo\XplaneDatasets\keypoint_net_datasets\special_dataset_yolov8\val\images
+kpt_shape: [8, 3]
+
+
+keypoints:
+  - head
+  - left_wing
+  - right_wing
+  - left_engine
+  - right_engine
+  - left_gear
+  - right_gear
+  - central_gear
+
+
+names:
+  0: aircraft
+
+
